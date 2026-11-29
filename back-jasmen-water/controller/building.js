@@ -1,13 +1,35 @@
 const Building = require("../model/building");
 const User = require("../model/user");
 const fs = require('fs');
-const path = require('path');
+const { resolveUploadPath } = require("../utils/multer");
 
-// Helper function to convert file path to full URL
+// Normalize stored path to a URL-safe relative path (uploads/...)
 const getFileUrl = (filePath) => {
   if (!filePath) return null;
-  // Convert backslashes to forward slashes for URLs
-  return filePath.replace(/\\/g, '/');
+  let normalized = String(filePath).replace(/\\/g, '/');
+
+  // Strip absolute prefixes if an old absolute path was stored
+  const uploadsIdx = normalized.toLowerCase().lastIndexOf('/uploads/');
+  if (uploadsIdx !== -1) {
+    normalized = normalized.slice(uploadsIdx + 1); // keep "uploads/..."
+  } else if (/^[A-Za-z]:\//.test(normalized)) {
+    const marker = 'uploads/';
+    const i = normalized.toLowerCase().indexOf(marker);
+    if (i !== -1) normalized = normalized.slice(i);
+  }
+
+  return normalized.replace(/^\//, '');
+};
+
+const deleteStoredFile = (storedPath) => {
+  const diskPath = resolveUploadPath(storedPath);
+  if (diskPath && fs.existsSync(diskPath)) {
+    try {
+      fs.unlinkSync(diskPath);
+    } catch (fileError) {
+      console.error('Error deleting file:', fileError);
+    }
+  }
 };
 
 const addBuilding = async (req, res) => {
@@ -34,10 +56,10 @@ const addBuilding = async (req, res) => {
       }
     }
 
-    // Handle file upload
+    // Handle file upload — store URL-safe relative path
     let buildingLogo = null;
     if (req.file) {
-      buildingLogo = req.file.path; // Store the file path
+      buildingLogo = req.file.publicPath || getFileUrl(req.file.path);
     }
 
     // Create a new building
@@ -54,13 +76,8 @@ const addBuilding = async (req, res) => {
 
     res.status(201).json(savedBuilding);
   } catch (error) {
-    // If there's an error and a file was uploaded, delete it
-    if (req.file && req.file.path) {
-      try {
-        fs.unlinkSync(req.file.path);
-      } catch (fileError) {
-        console.error('Error deleting uploaded file:', fileError);
-      }
+    if (req.file) {
+      deleteStoredFile(req.file.publicPath || req.file.path);
     }
     res.status(400).json({ error: error.message });
   }
@@ -147,15 +164,10 @@ const updateBuilding = async (req, res) => {
     // Handle file upload
     let buildingLogo = building.buildingLogo; // Keep existing logo by default
     if (req.file) {
-      // Delete old logo file if it exists
-      if (building.buildingLogo && fs.existsSync(building.buildingLogo)) {
-        try {
-          fs.unlinkSync(building.buildingLogo);
-        } catch (fileError) {
-          console.error('Error deleting old logo file:', fileError);
-        }
+      if (building.buildingLogo) {
+        deleteStoredFile(building.buildingLogo);
       }
-      buildingLogo = req.file.path; // Use new uploaded file
+      buildingLogo = req.file.publicPath || getFileUrl(req.file.path);
     }
 
     // Prepare update data
@@ -176,13 +188,8 @@ const updateBuilding = async (req, res) => {
       building: updatedBuilding,
     });
   } catch (error) {
-    // If there's an error and a file was uploaded, delete it
-    if (req.file && req.file.path) {
-      try {
-        fs.unlinkSync(req.file.path);
-      } catch (fileError) {
-        console.error('Error deleting uploaded file:', fileError);
-      }
+    if (req.file) {
+      deleteStoredFile(req.file.publicPath || req.file.path);
     }
     res.status(400).json({ error: error.message });
   }
@@ -206,13 +213,8 @@ const deleteBuilding = async (req, res) => {
       });
     }
 
-    // Delete the logo file if it exists
-    if (building.buildingLogo && fs.existsSync(building.buildingLogo)) {
-      try {
-        fs.unlinkSync(building.buildingLogo);
-      } catch (fileError) {
-        console.error('Error deleting logo file:', fileError);
-      }
+    if (building.buildingLogo) {
+      deleteStoredFile(building.buildingLogo);
     }
 
     // Delete the building

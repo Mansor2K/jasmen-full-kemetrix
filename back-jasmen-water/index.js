@@ -4,10 +4,7 @@ const express = require("express");
 const http = require("http");
 const https = require("https");
 const fs = require("fs");
-const cors = require("cors");
-const mongoSanitize = require("express-mongo-sanitize");
-const xss = require("xss-clean");
-const bodyparser = require("body-parser");
+const path = require("path");
 const mqtt = require("mqtt");
 const socketIo = require("socket.io");
 const { sendEmail } = require("./utils/nodeMailr");
@@ -19,45 +16,54 @@ const consumption = require("./routes/consumption");
 const User = require("./model/user");
 const Consumption = require("./model/consumption");
 const RealTimeReading = require("./model/realTimeReading");
-const { applyMiddlewares } = require("./middelwere/middelWares");
+const { applyMiddlewares, parseOrigins } = require("./middelwere/middelWares");
 
 const app = express();
-app.use(bodyparser.json());
 applyMiddlewares(app);
 
+// Health check for Railway / load balancers
+app.get("/health", (_req, res) => {
+  res.status(200).json({
+    status: "ok",
+    env: process.env.NODE_ENV || "development",
+    uptime: process.uptime(),
+  });
+});
+
 let server;
-let credentials = null;
 
-if (process.env.NODE_ENV === 'production') {
-
+// Railway / most PaaS terminate TLS at the edge — use HTTP by default.
+// Set ENABLE_HTTPS=true + SSL_* paths only if you manage certs yourself (e.g. VPS).
+if (process.env.ENABLE_HTTPS === "true") {
   try {
-    const privateKey = fs.readFileSync("/etc/letsencrypt/live/jasminewaterflow.com/privkey.pem", "utf8");
-    const certificate = fs.readFileSync("/etc/letsencrypt/live/jasminewaterflow.com/cert.pem", "utf8");
-    const ca = fs.readFileSync("/etc/letsencrypt/live/jasminewaterflow.com/chain.pem", "utf8");
+    const keyPath =
+      process.env.SSL_KEY_PATH ||
+      "/etc/letsencrypt/live/jasminewaterflow.com/privkey.pem";
+    const certPath =
+      process.env.SSL_CERT_PATH ||
+      "/etc/letsencrypt/live/jasminewaterflow.com/cert.pem";
+    const caPath =
+      process.env.SSL_CA_PATH ||
+      "/etc/letsencrypt/live/jasminewaterflow.com/chain.pem";
 
-    credentials = {
-      key: privateKey,
-      cert: certificate,
-      ca: ca,
+    const credentials = {
+      key: fs.readFileSync(keyPath, "utf8"),
+      cert: fs.readFileSync(certPath, "utf8"),
+      ca: fs.readFileSync(caPath, "utf8"),
     };
 
-    // Create HTTPS server using credentials
     server = https.createServer(credentials, app);
-    console.log("HTTPS server created for production");
+    console.log("HTTPS server created (ENABLE_HTTPS=true)");
   } catch (error) {
-    console.error("Failed to load SSL certificates, falling back to HTTP:", error);
+    console.error("Failed to load SSL certificates, falling back to HTTP:", error.message);
     server = http.createServer(app);
   }
 } else {
-  // Create HTTP server for development
   server = http.createServer(app);
-  console.log("HTTP server created for development");
+  console.log("HTTP server created (TLS handled by platform edge)");
 }
 
-// Configure CORS origins based on environment
-const corsOrigins = process.env.NODE_ENV === 'production' 
-  ? ["https://jasminewaterflow.com", "https://front-jasmen-water.vercel.app"]
-  : ["http://localhost:5173", "http://localhost:3000"];
+const corsOrigins = parseOrigins();
 
 const io = socketIo(server, {
   cors: {
@@ -67,30 +73,24 @@ const io = socketIo(server, {
   },
 });
 
+const waterAppTopic = process.env.MQTT_TOPIC || "WaterApp/Data/+";
+const mqttServer =
+  process.env.MQTT_URL || "mqtts://jasminewaterflow.com:8883";
 
-const waterAppTopic = "WaterApp/Data/+";
-const mqttServer = process.env.NODE_ENV === 'production' 
-  ? "mqtts://jasminewaterflow.com:8883"
-  : "mqtts://jasminewaterflow.com:8883";
+const mqttOptions = {
+  username: process.env.MQTT_USER || "waterapp",
+  password: process.env.MQTT_PASS || "waterapp@",
+  rejectUnauthorized: process.env.MQTT_REJECT_UNAUTHORIZED !== "true",
+};
 
-const mqttOptions = process.env.NODE_ENV === 'production' 
-  ? {
-      username: "waterapp",
-      password: "waterapp@",
-      rejectUnauthorized: false,
-    }
-  : {
-      username: "waterapp",
-      password: "waterapp@",
-      port: 8883,
-      rejectUnauthorized: false,
-    };
-
+if (process.env.MQTT_PORT) {
+  mqttOptions.port = Number(process.env.MQTT_PORT);
+}
 
 const client = mqtt.connect(mqttServer, mqttOptions);
 
 client.on("connect", () => {
-  console.log("Connected to MQTT broker over mqtts");
+  console.log("Connected to MQTT broker:", mqttServer);
   client.subscribe(waterAppTopic, (err) => {
     if (err) {
       console.error("Failed to subscribe to topic:", waterAppTopic);
@@ -100,11 +100,14 @@ client.on("connect", () => {
   });
 });
 
+client.on("error", (err) => {
+  console.error("MQTT connection error:", err.message);
+});
 
 let userConsumptionData = {};
 
 client.on("message", async (topic, message) => {
-  const userId = topic.split("/")[2]; 
+  const userId = topic.split("/")[2];
 
   if (!userId) {
     console.error("Invalid topic, userId not found:", topic);
@@ -133,7 +136,6 @@ client.on("message", async (topic, message) => {
   io.to(userId).emit("userConsumptionUpdate", userConsumptionData[userId]);
 
   try {
-    // Update user with current consumption data
     const updatedUser = await User.findByIdAndUpdate(
       userId,
       {
@@ -149,7 +151,6 @@ client.on("message", async (topic, message) => {
     if (updatedUser) {
       console.log(`User ${userId} updated successfully`);
 
-      // Save real-time reading for daily processing
       const realTimeReading = new RealTimeReading({
         userId: userId,
         consumption: data.consumption,
@@ -163,7 +164,6 @@ client.on("message", async (topic, message) => {
       await realTimeReading.save();
       console.log(`Real-time reading saved for user ${userId}`);
 
-      // Send email notification for high consumption
       const tolerance = 0.01;
       if (
         Math.abs(data.consumption - 80) < tolerance ||
@@ -186,62 +186,62 @@ client.on("message", async (topic, message) => {
   }
 });
 
-// Daily consumption processing function
 const processDailyConsumption = async () => {
   try {
     console.log("Starting daily consumption processing...");
-    
-    // Get yesterday's date (since we process at midnight for the previous day)
+
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
     yesterday.setHours(0, 0, 0, 0);
-    
+
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    
-    // Get all users
-    const users = await User.find({}, '_id');
-    
+
+    const users = await User.find({}, "_id");
+
     for (const user of users) {
       try {
-        // Get all real-time readings for this user from yesterday
         const readings = await RealTimeReading.find({
           userId: user._id,
           readingTime: {
             $gte: yesterday,
-            $lt: today
-          }
+            $lt: today,
+          },
         }).sort({ readingTime: 1 });
-        
+
         if (readings.length === 0) {
-          console.log(`No readings found for user ${user._id} on ${yesterday.toDateString()}`);
+          console.log(
+            `No readings found for user ${user._id} on ${yesterday.toDateString()}`
+          );
           continue;
         }
-        
-        // Calculate daily statistics
-        const consumptions = readings.map(r => r.consumption);
-        const flowRates = readings.map(r => r.flowRate);
-        
-        const dailyConsumption = Math.max(...consumptions) - Math.min(...consumptions);
+
+        const consumptions = readings.map((r) => r.consumption);
+        const flowRates = readings.map((r) => r.flowRate);
+
+        const dailyConsumption =
+          Math.max(...consumptions) - Math.min(...consumptions);
         const maxConsumption = Math.max(...consumptions);
         const minConsumption = Math.min(...consumptions);
-        const avgConsumption = consumptions.reduce((a, b) => a + b, 0) / consumptions.length;
-        
+        const avgConsumption =
+          consumptions.reduce((a, b) => a + b, 0) / consumptions.length;
+
         const maxFlowRate = Math.max(...flowRates);
         const minFlowRate = Math.min(...flowRates);
-        const avgFlowRate = flowRates.reduce((a, b) => a + b, 0) / flowRates.length;
-        
-        const resetCount = readings.filter(r => r.reset).length;
-        const statusChanges = readings.filter((r, i) => i > 0 && r.state !== readings[i-1].state).length;
-        
-        // Check if daily consumption record already exists
+        const avgFlowRate =
+          flowRates.reduce((a, b) => a + b, 0) / flowRates.length;
+
+        const resetCount = readings.filter((r) => r.reset).length;
+        const statusChanges = readings.filter(
+          (r, i) => i > 0 && r.state !== readings[i - 1].state
+        ).length;
+
         const existingConsumption = await Consumption.findOne({
           userId: user._id,
-          date: yesterday
+          date: yesterday,
         });
-        
+
         if (existingConsumption) {
-          // Update existing record
           await Consumption.findByIdAndUpdate(existingConsumption._id, {
             dailyConsumption,
             maxConsumption,
@@ -253,11 +253,12 @@ const processDailyConsumption = async () => {
             consumptionLimit: readings[0].consumptionLimit,
             totalReadings: readings.length,
             resetCount,
-            statusChanges
+            statusChanges,
           });
-          console.log(`Updated daily consumption for user ${user._id} on ${yesterday.toDateString()}`);
+          console.log(
+            `Updated daily consumption for user ${user._id} on ${yesterday.toDateString()}`
+          );
         } else {
-          
           const dailyConsumptionRecord = new Consumption({
             userId: user._id,
             date: yesterday,
@@ -271,54 +272,53 @@ const processDailyConsumption = async () => {
             consumptionLimit: readings[0].consumptionLimit,
             totalReadings: readings.length,
             resetCount,
-            statusChanges
+            statusChanges,
           });
-          
+
           await dailyConsumptionRecord.save();
-          console.log(`Created daily consumption record for user ${user._id} on ${yesterday.toDateString()}`);
+          console.log(
+            `Created daily consumption record for user ${user._id} on ${yesterday.toDateString()}`
+          );
         }
-        
-        // Delete processed real-time readings after saving to Consumption
+
         const deleteResult = await RealTimeReading.deleteMany({
           userId: user._id,
           readingTime: {
             $gte: yesterday,
-            $lt: today
-          }
+            $lt: today,
+          },
         });
-        console.log(`Deleted ${deleteResult.deletedCount} real-time readings for user ${user._id} after processing ${yesterday.toDateString()}`);
-        
+        console.log(
+          `Deleted ${deleteResult.deletedCount} real-time readings for user ${user._id} after processing ${yesterday.toDateString()}`
+        );
       } catch (userError) {
         console.error(`Error processing user ${user._id}:`, userError);
       }
     }
-    
+
     console.log("Daily consumption processing completed successfully");
   } catch (error) {
     console.error("Error in daily consumption processing:", error);
   }
 };
 
-// Schedule daily consumption processing at midnight
 const scheduleDailyProcessing = () => {
   const now = new Date();
   const midnight = new Date();
   midnight.setHours(24, 0, 0, 0);
-  
+
   const msUntilMidnight = midnight.getTime() - now.getTime();
-  
-  console.log(`Next daily consumption processing scheduled for: ${midnight.toISOString()}`);
-  
-  // Set timeout for next midnight
+
+  console.log(
+    `Next daily consumption processing scheduled for: ${midnight.toISOString()}`
+  );
+
   setTimeout(() => {
     processDailyConsumption();
-    
-    // Schedule for every 24 hours after that
     setInterval(processDailyConsumption, 24 * 60 * 60 * 1000);
   }, msUntilMidnight);
 };
 
-// Start the daily processing scheduler
 scheduleDailyProcessing();
 
 io.on("connection", (socket) => {
@@ -346,7 +346,10 @@ io.on("connection", (socket) => {
 
     client.publish(specificUserTopic, dataString, (err) => {
       if (err) {
-        console.error(`Failed to publish message to topic ${specificUserTopic}:`, err);
+        console.error(
+          `Failed to publish message to topic ${specificUserTopic}:`,
+          err
+        );
       } else {
         console.log(`Message sent to topic ${specificUserTopic}:`, dataString);
       }
@@ -372,21 +375,27 @@ io.on("connection", (socket) => {
   });
 });
 
-
 app.use("/auth/v1", auth);
 app.use("/user/v1", user);
 app.use("/setting/v1", setting);
 app.use("/building/v1", building);
 app.use("/consumption/v1", consumption);
 
-// Serve uploaded files
-app.use('/uploads', express.static('uploads'));
+const uploadsDir = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.join(process.cwd(), "uploads");
 
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
 
-const PORT = process.env.PORT || (process.env.NODE_ENV === 'production' ? 5000 : 3000);
-const protocol = process.env.NODE_ENV === 'production' ? 'HTTPS' : 'HTTP';
+app.use("/uploads", express.static(uploadsDir));
 
-server.listen(PORT, () => {
-  console.log(`${protocol} server is running on port ${PORT}`);
-  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+const PORT = process.env.PORT || 3000;
+
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server is running on port ${PORT}`);
+  console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+  console.log(`Uploads directory: ${uploadsDir}`);
+  console.log(`CORS origins: ${corsOrigins.join(", ")}`);
 });
