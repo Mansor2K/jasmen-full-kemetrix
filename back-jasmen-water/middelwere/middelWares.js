@@ -14,7 +14,10 @@ const parseOrigins = () => {
   if (fromEnv.length) return fromEnv;
 
   if (process.env.NODE_ENV === "production") {
-    return ["https://jasminewaterflow.com", "https://front-jasmen-water.vercel.app"];
+    console.warn(
+      "CORS_ORIGINS / FRONTEND_URL not set — Socket.IO/CORS may block your frontend"
+    );
+    return [];
   }
 
   return ["http://localhost:5173", "http://localhost:3000"];

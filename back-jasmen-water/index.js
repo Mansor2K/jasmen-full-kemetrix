@@ -74,39 +74,13 @@ const io = socketIo(server, {
 });
 
 const waterAppTopic = process.env.MQTT_TOPIC || "WaterApp/Data/+";
-const mqttServer =
-  process.env.MQTT_URL || "mqtts://jasminewaterflow.com:8883";
+const mqttServer = (process.env.MQTT_URL || "").trim();
+const mqttEnabled = Boolean(mqttServer);
 
-const mqttOptions = {
-  username: process.env.MQTT_USER || "waterapp",
-  password: process.env.MQTT_PASS || "waterapp@",
-  rejectUnauthorized: process.env.MQTT_REJECT_UNAUTHORIZED !== "true",
-};
-
-if (process.env.MQTT_PORT) {
-  mqttOptions.port = Number(process.env.MQTT_PORT);
-}
-
-const client = mqtt.connect(mqttServer, mqttOptions);
-
-client.on("connect", () => {
-  console.log("Connected to MQTT broker:", mqttServer);
-  client.subscribe(waterAppTopic, (err) => {
-    if (err) {
-      console.error("Failed to subscribe to topic:", waterAppTopic);
-    } else {
-      console.log("Subscribed to topic with wildcard:", waterAppTopic);
-    }
-  });
-});
-
-client.on("error", (err) => {
-  console.error("MQTT connection error:", err.message);
-});
-
+let client = null;
 let userConsumptionData = {};
 
-client.on("message", async (topic, message) => {
+const handleMqttMessage = async (topic, message) => {
   const userId = topic.split("/")[2];
 
   if (!userId) {
@@ -184,7 +158,44 @@ client.on("message", async (topic, message) => {
   } catch (error) {
     console.error("Failed to update user and save real-time reading:", error);
   }
-});
+};
+
+if (mqttEnabled) {
+  const mqttOptions = {
+    rejectUnauthorized: process.env.MQTT_REJECT_UNAUTHORIZED === "true",
+  };
+
+  if (process.env.MQTT_USER) mqttOptions.username = process.env.MQTT_USER;
+  if (process.env.MQTT_PASS) mqttOptions.password = process.env.MQTT_PASS;
+  if (process.env.MQTT_PORT) mqttOptions.port = Number(process.env.MQTT_PORT);
+
+  client = mqtt.connect(mqttServer, mqttOptions);
+
+  client.on("connect", () => {
+    console.log("Connected to MQTT broker:", mqttServer);
+    client.subscribe(waterAppTopic, (err) => {
+      if (err) {
+        console.error("Failed to subscribe to topic:", waterAppTopic);
+      } else {
+        console.log("Subscribed to topic:", waterAppTopic);
+      }
+    });
+  });
+
+  client.on("error", (err) => {
+    console.error("MQTT connection error:", err.message);
+  });
+
+  client.on("close", () => {
+    console.warn("MQTT connection closed");
+  });
+
+  client.on("message", handleMqttMessage);
+} else {
+  console.warn(
+    "MQTT_URL is not set — API/Socket.IO will run, but live meter data is disabled. Set MQTT_URL when you have a broker."
+  );
+}
 
 const processDailyConsumption = async () => {
   try {
@@ -338,6 +349,11 @@ io.on("connection", (socket) => {
     const { userId } = data;
     if (!userId) {
       console.error("userId is required in the data:", data);
+      return;
+    }
+
+    if (!client || !client.connected) {
+      console.warn("MQTT not connected — cannot publish for user:", userId);
       return;
     }
 
