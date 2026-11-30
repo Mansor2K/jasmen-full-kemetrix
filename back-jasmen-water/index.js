@@ -5,6 +5,7 @@ const http = require("http");
 const https = require("https");
 const fs = require("fs");
 const path = require("path");
+const mongoose = require("mongoose");
 const mqtt = require("mqtt");
 const socketIo = require("socket.io");
 const { sendEmail } = require("./utils/nodeMailr");
@@ -17,6 +18,7 @@ const User = require("./model/user");
 const Consumption = require("./model/consumption");
 const RealTimeReading = require("./model/realTimeReading");
 const { applyMiddlewares, parseOrigins } = require("./middelwere/middelWares");
+const { runSeed } = require("./scripts/seedData");
 
 const app = express();
 applyMiddlewares(app);
@@ -409,9 +411,43 @@ app.use("/uploads", express.static(uploadsDir));
 
 const PORT = process.env.PORT || 3000;
 
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Server is running on port ${PORT}`);
-  console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
-  console.log(`Uploads directory: ${uploadsDir}`);
-  console.log(`CORS origins: ${corsOrigins.join(", ")}`);
-});
+// Auto-seed on start (default ON). Set SEED_ON_START=false to disable.
+const shouldSeedOnStart = process.env.SEED_ON_START !== "false";
+
+const waitForMongo = async () => {
+  if (mongoose.connection.readyState === 1) return;
+  await Promise.race([
+    mongoose.connection.asPromise(),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("MongoDB connection timeout")), 45000)
+    ),
+  ]);
+};
+
+const startServer = async () => {
+  try {
+    await waitForMongo();
+    console.log("MongoDB ready");
+
+    if (shouldSeedOnStart) {
+      try {
+        await runSeed({ quiet: false });
+      } catch (seedErr) {
+        console.error("Seed on start failed (server will still run):", seedErr.message);
+      }
+    } else {
+      console.log("SEED_ON_START=false — skipping automatic seed");
+    }
+  } catch (err) {
+    console.error("MongoDB not ready:", err.message);
+  }
+
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server is running on port ${PORT}`);
+    console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+    console.log(`Uploads directory: ${uploadsDir}`);
+    console.log(`CORS origins: ${corsOrigins.join(", ")}`);
+  });
+};
+
+startServer();

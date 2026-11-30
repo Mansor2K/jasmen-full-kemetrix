@@ -16,6 +16,8 @@ Creates everything needed for a first login:
 | Client 3 | `client3@jasmen.com` | `Client@123456` |
 | Client 4 | `client4@jasmen.com` | `Client@123456` |
 
+See also `ACCOUNTS.md` in the backend root.
+
 Also creates:
 - Buildings `JSM-A` (Jasmen Tower A) and `JSM-B` (Jasmen Tower B)
 - Default app settings (WhatsApp, meter price, social links)

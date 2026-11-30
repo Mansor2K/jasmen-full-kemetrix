@@ -8,6 +8,7 @@
     "dev": "nodemon index.js",
     "seed": "node scripts/seed.js",
     "seed:demo": "node scripts/seed.js",
+    "seed:reset": "node scripts/seed.js --reset-passwords",
     "seed:consumption": "node scripts/seedConsumptionData.js",
     "cleanup:consumption": "node scripts/cleanupConsumptionData.js"
   },
