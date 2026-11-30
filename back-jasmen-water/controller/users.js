@@ -1,7 +1,6 @@
 const User = require("../model/user");
 const Auth = require("../model/auth");
 const bcrypt = require("bcryptjs");
-const { use } = require("../routes/user");
 const mongoose = require("mongoose");
 const nodemailer = require("nodemailer");
 const auth = require("../model/auth");

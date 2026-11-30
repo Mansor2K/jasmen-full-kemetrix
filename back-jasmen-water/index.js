@@ -440,13 +440,17 @@ const startServer = async () => {
     }
   } catch (err) {
     console.error("MongoDB not ready:", err.message);
+    console.error(
+      "Fix: Atlas → Connect → Drivers → copy a NEW mongodb+srv URL into Railway MONGO_URL. " +
+        "ENOTFOUND means the cluster hostname is wrong or the cluster was deleted."
+    );
   }
 
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`Server is running on port ${PORT}`);
     console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
     console.log(`Uploads directory: ${uploadsDir}`);
-    console.log(`CORS origins: ${corsOrigins.join(", ")}`);
+    console.log(`CORS origins: ${corsOrigins.join(", ") || "(none set)"}`);
   });
 };
 
