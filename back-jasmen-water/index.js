@@ -14,11 +14,12 @@ const user = require("./routes/user");
 const setting = require("./routes/setting");
 const building = require("./routes/building");
 const consumption = require("./routes/consumption");
+const adminRoutes = require("./routes/admin");
 const User = require("./model/user");
 const Consumption = require("./model/consumption");
 const RealTimeReading = require("./model/realTimeReading");
 const { applyMiddlewares, parseOrigins } = require("./middelwere/middelWares");
-const { runSeed } = require("./scripts/seedData");
+const { runFullSeed } = require("./scripts/seedData");
 
 const app = express();
 applyMiddlewares(app);
@@ -398,6 +399,7 @@ app.use("/user/v1", user);
 app.use("/setting/v1", setting);
 app.use("/building/v1", building);
 app.use("/consumption/v1", consumption);
+app.use("/admin/v1", adminRoutes);
 
 const uploadsDir = process.env.UPLOADS_DIR
   ? path.resolve(process.env.UPLOADS_DIR)
@@ -411,7 +413,9 @@ app.use("/uploads", express.static(uploadsDir));
 
 const PORT = process.env.PORT || 3000;
 
-// Auto-seed on start (default ON). Set SEED_ON_START=false to disable.
+// Auto-seed on start (default ON). Runs FULL relational seed (accounts,
+// buildings, settings, consumption, realtime). Idempotent — safe every boot.
+// Set SEED_ON_START=false to disable. SEED_FORCE_RELATED=true rewrites related rows.
 const shouldSeedOnStart = process.env.SEED_ON_START !== "false";
 
 const waitForMongo = async () => {
@@ -424,6 +428,45 @@ const waitForMongo = async () => {
   ]);
 };
 
+const runStartupSeed = async () => {
+  await runFullSeed({
+    quiet: false,
+    enrichExisting: true,
+    forceRelated: process.env.SEED_FORCE_RELATED === "true",
+  });
+};
+
+// Protected one-shot full seed for remote DBs (Railway) when local Atlas IP is blocked.
+// POST /admin/seed-full  header: x-seed-secret: <SEED_SECRET>
+app.post("/admin/seed-full", async (req, res) => {
+  const secret = process.env.SEED_SECRET;
+  if (!secret || req.headers["x-seed-secret"] !== secret) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  try {
+    await waitForMongo();
+    const forceRelated =
+      req.query.force === "1" || process.env.SEED_FORCE_RELATED === "true";
+    const result = await runFullSeed({
+      quiet: true,
+      enrichExisting: true,
+      forceRelated,
+      resetPasswords: req.query.resetPasswords === "1",
+    });
+    return res.status(200).json({
+      ok: true,
+      users: result.userCount,
+      buildings: result.buildingCount,
+      consumptionCreated: result.consumption?.created ?? 0,
+      realtimeCreated: result.realtime?.created ?? 0,
+      admin: result.accounts?.admin?.email,
+    });
+  } catch (error) {
+    console.error("Remote full seed failed:", error);
+    return res.status(500).json({ error: error.message || "Seed failed" });
+  }
+});
+
 const startServer = async () => {
   try {
     await waitForMongo();
@@ -431,7 +474,7 @@ const startServer = async () => {
 
     if (shouldSeedOnStart) {
       try {
-        await runSeed({ quiet: false });
+        await runStartupSeed();
       } catch (seedErr) {
         console.error("Seed on start failed (server will still run):", seedErr.message);
       }

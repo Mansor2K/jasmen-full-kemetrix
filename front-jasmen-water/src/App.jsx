@@ -16,6 +16,7 @@ const PageNotFound = React.lazy(() => import("./pages/PageNotFound"));
 const Users = React.lazy(() => import("./pages/Users"));
 const UserInfo = React.lazy(() => import("./features/users/UserInfo"));
 const Settings = React.lazy(() => import("./pages/Settings"));
+const Admins = React.lazy(() => import("./pages/Admins"));
 const Account = React.lazy(() => import("./pages/Account"));
 const BuildingsMap = React.lazy(() => import("./pages/BuildingsMap"));
 const BuildingDetails = React.lazy(() => import("./pages/BuildingDetails"));
@@ -97,6 +98,7 @@ function App() {
                         element={<UserConsumption />}
                       />
                       <Route path="settings" element={<Settings />} />
+                      <Route path="admins" element={<Admins />} />
                       <Route path="account" element={<Account />} />
 
                       <Route

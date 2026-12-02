@@ -8,8 +8,26 @@ const MOCK_ADMIN_USER = {
   token: "mock-token",
   type: true,
   id: "mock-admin",
+  adminRole: "superadmin",
+  permissions: ["*"],
   other: { userName: "Demo Admin", email: "demo@example.com" },
 };
+
+function claimsFromToken(token) {
+  try {
+    const decoded = jwtDecode(token);
+    return {
+      type: Boolean(decoded?.isAdmin),
+      id: decoded?._id,
+      adminRole: decoded?.role || (decoded?.isAdmin ? "admin" : "client"),
+      permissions: Array.isArray(decoded?.permissions)
+        ? decoded.permissions
+        : [],
+    };
+  } catch {
+    return { type: false, id: null, adminRole: "client", permissions: [] };
+  }
+}
 
 export function useUser() {
   const {
@@ -24,17 +42,26 @@ export function useUser() {
       if (!token) {
         return null;
       }
-      const decoded = jwtDecode(token);
+      const claims = claimsFromToken(token);
       const userData = await getCurrentUser();
+      const other = userData?.other || {};
       return {
         ...userData,
         token,
-        type: decoded?.isAdmin,
-        id: decoded?._id,
+        ...claims,
+        adminRole: other.adminRole || other.role || claims.adminRole,
+        permissions:
+          other.permissions?.length > 0 ? other.permissions : claims.permissions,
       };
     },
     retry: false,
   });
+
+  const permissions = user?.permissions || [];
+  const hasPermission = (perm) =>
+    user?.adminRole === "superadmin" ||
+    permissions.includes("*") ||
+    permissions.includes(perm);
 
   return {
     user,
@@ -42,6 +69,9 @@ export function useUser() {
     isAuthenticated: user?.role === "authenticated",
     type: user?.type,
     id: user?.id,
+    adminRole: user?.adminRole,
+    permissions,
+    hasPermission,
     error,
   };
 }

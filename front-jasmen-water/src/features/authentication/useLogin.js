@@ -18,8 +18,16 @@ export function useLogin() {
       queryClient.setQueryData(["user"], {
         ...userData,
         role,
-        type: decodedToken?.isAdmin,
+        type: Boolean(decodedToken?.isAdmin),
         id: decodedToken?._id,
+        adminRole:
+          decodedToken?.role ||
+          userData?.role ||
+          (decodedToken?.isAdmin ? "admin" : "client"),
+        permissions:
+          decodedToken?.permissions ||
+          userData?.permissions ||
+          [],
       });
 
       navigate("/", { replace: true });

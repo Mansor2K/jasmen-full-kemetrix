@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { NavLink } from "react-router-dom";
-import { MdDashboard } from "react-icons/md";
+import { MdDashboard, MdAdminPanelSettings } from "react-icons/md";
 import { FaGears, FaUsersGear } from "react-icons/fa6";
 import { IoStatsChart } from "react-icons/io5";
 import { MdContactSupport } from "react-icons/md";
@@ -42,6 +42,13 @@ const links = [
     title: "sidebar.settings",
     icon: <FaGears />,
     to: "/settings",
+    permission: "settings:write",
+  },
+  {
+    title: "Admins",
+    icon: <MdAdminPanelSettings />,
+    to: "/admins",
+    permission: "admins:manage",
   },
 ];
 
@@ -68,9 +75,14 @@ const clientLinks = [
 function MainNav({ closeSidebar }) {
   const [t] = useTranslation();
 
-  const { type } = useUser();
+  const { type, hasPermission } = useUser();
 
-  const linksToDisplay = type === true ? links : clientLinks;
+  const linksToDisplay =
+    type === true
+      ? links.filter(
+          (link) => !link.permission || hasPermission(link.permission)
+        )
+      : clientLinks;
 
   return (
     <nav className="links-list">

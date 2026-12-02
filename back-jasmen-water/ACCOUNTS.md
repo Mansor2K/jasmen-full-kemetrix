@@ -1,42 +1,83 @@
 # Test accounts
 
-On **Railway**, seeding runs **automatically** when the backend starts
-(`SEED_ON_START=true` by default). Safe to re-run — existing emails are skipped.
-
-Manual run (optional):
+On **Railway**, **full relational seeding** runs automatically when the backend starts
+(`SEED_ON_START=true` by default): buildings, clients, charges/taxes, consumption,
+realtime readings, and admin roles. Safe to re-run (idempotent).
 
 ```bash
 cd back-jasmen-water
-npm run seed
-npm run seed:reset   # reset passwords to defaults below
+npm run seed:full          # local / one-shot
+npm run seed:api           # seed remote Railway via HTTP if Atlas IP blocks you
 ```
 
-Set on Railway if you want to turn it off: `SEED_ON_START=false`
+Set `SEED_ON_START=false` on Railway to disable auto-seed.
 
-## Admin
+## Superadmin (full permissions)
 
 | Field | Value |
 |---|---|
 | Email | `admin@jasmen.com` |
 | Password | `Admin@123456` |
+| Role | `superadmin` |
+| Can | manage users/buildings, settings, **engine tokens**, **create/assign other admins** |
+
+## Staff admin (limited)
+
+| Field | Value |
+|---|---|
+| Email | `staff@jasmen.com` |
+| Password | `Staff@123456` |
+| Role | `admin` |
+| Can | users, buildings, billing, consumption, dashboard |
+| Cannot | `engine:token`, `admins:manage`, `settings:write` |
 
 ## Clients (tenants)
 
-| Email | Name | Building | Room | Password |
-|---|---|---|---|---|
-| `client1@jasmen.com` | Ahmed Hassan | JSM-A | 101 | `Client@123456` |
-| `client2@jasmen.com` | Sara Mohamed | JSM-A | 202 | `Client@123456` |
-| `client3@jasmen.com` | Omar Ali | JSM-B | 305 | `Client@123456` |
-| `client4@jasmen.com` | Nour Ibrahim | JSM-B | 410 | `Client@123456` |
+Password for all clients: `Client@123456`
 
-Also created: buildings **JSM-A**, **JSM-B**, and default app settings.
+| Email | Name | Building | Room |
+|---|---|---|---|
+| `client1@jasmen.com` | Ahmed Hassan | JSM-A | 101 |
+| `client2@jasmen.com` | Sara Mohamed | JSM-A | 202 |
+| `client3@jasmen.com` | Omar Ali | JSM-B | 305 |
+| `client4@jasmen.com` | Nour Ibrahim | JSM-B | 410 |
+| `client5@jasmen.com` … `client14@jasmen.com` | … | JSM-A/B/C/D | … |
 
-## On Railway
+## Admin APIs (superadmin)
 
-After the backend is deployed and `MONGO_URL` is set:
-
-```bash
-railway run npm run seed
+```http
+GET    /admin/v1/permissions
+GET    /admin/v1/GetAdmins
+POST   /admin/v1/CreateAdmin
+PATCH  /admin/v1/UpdateAdmin/:id
+POST   /admin/v1/AssignAdminRole
+GET    /admin/v1/GetEngineToken/:userId
 ```
 
-Or open a one-off shell in Railway and run `npm run seed`.
+Header: `access_token: <jwt>`
+
+### Create a limited admin
+
+```json
+POST /admin/v1/CreateAdmin
+{
+  "userName": "Ops Admin",
+  "email": "ops@jasmen.com",
+  "password": "Ops@123456",
+  "role": "admin",
+  "permissions": [
+    "users:read", "users:write",
+    "buildings:read", "buildings:write",
+    "consumption:read", "billing:write",
+    "dashboard:read"
+  ]
+}
+```
+
+### Get meter/engine identity for a client user
+
+```http
+GET /admin/v1/GetEngineToken/<userMongoId>
+```
+
+Returns `userId`, `mqttTopic` (`WaterApp/Data/<id>`), and signed `engineToken`.

@@ -1,10 +1,26 @@
-const express=require('express');
-const {addSetting,updateSetting,getSetting}=require('../controller/setting');
-const router=express.Router();
+const express = require("express");
+const {
+  addSetting,
+  updateSetting,
+  getSetting,
+} = require("../controller/setting");
+const { verfiyPermission } = require("../utils/verfy_user_token/verfy");
+const { PERMISSIONS } = require("../utils/permissions");
 
-router.get('/GetSetting',getSetting);
-router.patch('/UpdateSetting/:id',updateSetting,);
-router.post('/AddSetting',addSetting);
+const router = express.Router();
 
+// Public read — contact page / client UI
+router.get("/GetSetting", getSetting);
 
-module.exports=router;
+router.post(
+  "/AddSetting",
+  verfiyPermission(PERMISSIONS.SETTINGS_WRITE),
+  addSetting
+);
+router.patch(
+  "/UpdateSetting/:id",
+  verfiyPermission(PERMISSIONS.SETTINGS_WRITE),
+  updateSetting
+);
+
+module.exports = router;
