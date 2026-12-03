@@ -1,0 +1,20 @@
+--- /tmp/apiUsers.orig.js	2026-11-25 02:17:32.573986207 +0000
++++ front-jasmen-water/src/services/apiUsers.js	2026-11-25 02:17:32.616334110 +0000
+@@ -58,10 +58,14 @@
+ }
+ 
+ export async function editUser({ id, data }) {
++  const token = localStorage.getItem("WATER_USER_TOKEN");
++
+   try {
+-    const response = await axios.patch(`user/v1/UpdateUser/${id}`, {
+-      ...data,
+-    });
++    const response = await axios.patch(
++      `user/v1/UpdateUser/${id}`,
++      { ...data },
++      { headers: { access_token: token } },
++    );
+ 
+     return response.data;
+   } catch (error) {
